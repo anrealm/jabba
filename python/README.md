@@ -8,35 +8,38 @@ The core idea: a request is served by a **precompiled graph of computable async 
 
 ## Concepts
 
-- **Node** — a unit of computation with a simple interface. Dependencies are inferred from the signature: each parameter names the node whose result it receives (`request` and `ctx` are reserved and injected).
-- **GraphSpec → CompiledGraph** — graphs are assembled declaratively and compiled once at startup: cycle/dependency/contract validation happens before the first request, not during it.
+- **Node** — an async function under `@node()`, with its policy: `optional`, `default`, `timeout`.
+- **Graph** — a function under `@graph(name)`. Calling a node inside it places the node and returns a **handle** to its future result; a handle passed to another node is the edge; any other argument is a fixed value the node gets on every run. The returned handle is the graph's output.
+- **Compiled once** — `build()` runs the graph function at startup: cycle/dependency/contract validation happens before the first request, not during it.
 - **GraphRegistry** — resolution, not inheritance: a default graph serves everyone, while a service (or any other key) may register its own personal graph assembled from the same reusable nodes.
 - **RequestStat** — a per-request entity enriched by the executor (per-node status and timings) and by nodes themselves (`ctx.stat.set(...)`).
 
 ## Quick taste
 
 ```python
-from jabba import GraphSpec, GraphRegistry, create_app, node
+from jabba import Ctx, GraphRegistry, create_app, graph, node
 
 @node()
-async def parse(request) -> dict:
+async def parse(request: dict) -> dict:
     return {"user_id": request["user_id"]}
 
 @node(optional=True, default={}, timeout=0.3)
-async def side_data(parse: dict) -> dict:      # runs in parallel with main_data
+async def fetch(parsed: dict, table: str) -> dict:
     ...
 
 @node()
-async def main_data(parse: dict) -> dict:
-    ...
+async def result(main: dict, side: dict, ctx: Ctx) -> dict:
+    ctx.stat.set("side_used", bool(side))
+    return {**main, **side}
 
-@node()
-async def result(main_data: dict, side_data: dict, ctx) -> dict:
-    ctx.stat.set("side_used", bool(side_data))
-    return {**main_data, **side_data}
+@graph("main")
+def main(request, ctx, *, side_table: str):
+    parsed = parse(request)
+    main_data = fetch.options(name="main_data", optional=False)(parsed, table="users")
+    side_data = fetch.options(name="side_data")(parsed, table=side_table)  # in parallel
+    return result(main_data, side_data, ctx)
 
-graph = GraphSpec("main", output="result").add(parse, main_data, side_data, result).compile()
-registry = GraphRegistry(default=graph)
+registry = GraphRegistry(default=main.build(side_table="promo"))
 
 app = create_app(registry=registry)  # /ping, /metrics, node lifecycle — wired
 
@@ -46,12 +49,43 @@ async def handle(payload: dict):
     return run.output
 ```
 
+## Describing a graph
+
+- **The graph function runs once**, in `build()`. Its `request` and `ctx` parameters receive the handles of the run's request and context — pass them to the nodes that need them. Every other parameter is a build-time value given to `build(...)`.
+- **A handle is not a value.** It cannot be branched on, indexed or iterated: `if parsed:` raises. Logic that depends on results lives in nodes.
+- **A list of handles** wires a parameter to several nodes; the node receives the list of their results in the same order: `merge([a, b, c])`. Only a handle or a plain list/tuple of handles is wiring — a handle hidden anywhere else (nested lists, dicts, sets) is rejected at `build()`.
+- **Fixed values are shared by all runs**, like every node input: treat them as immutable.
+- **One function, many placements.** A node's name in the graph is its function name; `options(name=..., timeout=..., optional=..., default=..., after=[handle])` gives a placement its own name or policy; what is left out keeps the definition's value, `timeout=None` removes the timeout.
+- **Every placed node runs**, whether or not anything reads its result.
+- **Type checkers see ordinary calls.** A node call is typed as the function's own signature, so mypy and pyright reject swapped, missing or mistyped inputs. At `build()` jabba itself checks that the arguments fit the signature. Its own type check is deliberately small — a single handle against a parameter, plain classes only — the rest is the type checker's job.
+- **Testing a node**: the function is `node.fn` — `await fetch.fn({"user_id": "u"}, table="users")`. Calling a node outside a graph function is an error.
+
+The same without the decorator — `GraphBuilder`, as in the other jabba implementations:
+
+```python
+g = GraphBuilder("main")
+parsed = g.add(parse, g.request)
+main_data = g.add(fetch.options(name="main_data", optional=False), parsed, table="users")
+compiled = g.compile(output=main_data)
+```
+
+### Wiring by parameter names
+
+The original way still works and produces the same compiled graph: with `GraphSpec`, each parameter names the node whose result it receives (`request` and `ctx` are reserved and injected). It is the way to place `Node` subclasses, the bundled nodes and foreign nodes.
+
+```python
+@node()
+async def main_data(parse: dict) -> dict: ...
+
+graph = GraphSpec("main", output="main_data").add(parse, main_data).compile()
+```
+
 ## Execution semantics
 
 - **Parallel by construction** — a node starts the moment its dependencies are done; no stages, no barriers.
 - **Fail-fast by default** — a failed node aborts the run. Mark a node `optional=True` (with a declared `default`) and its failure or timeout degrades gracefully: dependents receive the default, the error lands in RequestStat.
 - **Timeouts** — per-node `timeout` plus a whole-graph deadline.
-- **Ordering-only edges** — `after=["warmup"]` for dependencies that carry no data.
+- **Ordering-only edges** — `options(after=[warmup_handle])` (or `after=["warmup"]` by name) for dependencies that carry no data.
 
 What a timeout or cancellation can and cannot stop: [docs/cancellation.md](../docs/cancellation.md).
 
@@ -103,7 +137,7 @@ curl -s 'localhost:8000/score?debug=1' -X POST -H 'content-type: application/jso
 
 ```bash
 cd python
-python -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio httpx ruff
+python -m venv .venv && .venv/bin/pip install -e . --group dev
 .venv/bin/python -m pytest
 .venv/bin/ruff check .
 ```
