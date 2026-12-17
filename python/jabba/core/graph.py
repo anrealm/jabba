@@ -8,6 +8,26 @@ if TYPE_CHECKING:
     from .context import GraphResult
 
 
+def types_compatible(provided: Any, expected: Any) -> bool:
+    """Whether a provider's return annotation fits a consumer's parameter annotation.
+
+    Best-effort: only plain classes are compared; anything else (unannotated, ``Any``,
+    generics, protocols, strings from postponed annotations) is assumed to fit.
+    """
+    if provided is Any or expected is Any:
+        return True
+    if not (inspect.isclass(provided) and inspect.isclass(expected)):
+        return True
+    if expected is inspect.Parameter.empty or provided is inspect.Signature.empty:
+        return True
+    if (provided, expected) in ((int, float), (int, complex), (float, complex)):
+        return True  # the numeric promotions type checkers accept
+    try:
+        return issubclass(provided, expected)
+    except TypeError:  # TypedDict, non-runtime protocols: not checkable at run time
+        return True
+
+
 class GraphSpec:
     """Mutable, build-time graph assembly. Compile into an immutable CompiledGraph."""
 
@@ -80,9 +100,7 @@ class GraphSpec:
             for dep in n.deps:
                 provided = nodes[dep].output_annotation
                 expected = n.input_annotations.get(dep)
-                if not (inspect.isclass(provided) and inspect.isclass(expected)):
-                    continue  # best-effort: only plain classes are checked
-                if not issubclass(provided, expected):
+                if not types_compatible(provided, expected):
                     raise GraphCompileError(
                         f"graph '{self.name}': node '{n.name}' expects '{dep}' as "
                         f"{expected.__name__}, but node '{dep}' returns {provided.__name__} "

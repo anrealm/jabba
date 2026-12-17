@@ -1,13 +1,18 @@
 import inspect
 import re
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Any
+
+from .errors import GraphCompileError
 
 #: Parameter names with special meaning: never treated as node dependencies.
 RESERVED_PARAMS = ("request", "ctx")
 
 #: Sentinel distinguishing "default not declared" from "default is None".
 UNSET = object()
+
+#: `options()` argument left out: keep the definition's setting.
+_KEEP: Any = object()
 
 
 def _snake_case(name: str) -> str:
@@ -74,12 +79,17 @@ class Node:
         """Called once at application shutdown, in reverse setup order."""
 
 
-class FunctionNode(Node):
-    """A node built from a plain async function via the ``@node()`` decorator."""
+class FunctionNode[**P, R](Node):
+    """A node built from a plain async function via the ``@node()`` decorator.
+
+    Two ways into a graph: ``GraphSpec.add(node)`` wires it by parameter names, and calling
+    it while a graph is being built (``@graph``, ``GraphBuilder.add``) places it with the
+    wiring given by the arguments. The function itself is ``.fn`` — call that in tests.
+    """
 
     def __init__(
         self,
-        fn: Callable[..., Coroutine[Any, Any, Any]],
+        fn: Callable[P, Coroutine[Any, Any, R]],
         *,
         name: str | None = None,
         optional: bool = False,
@@ -87,29 +97,81 @@ class FunctionNode(Node):
         timeout: float | None = None,
         after: tuple[str, ...] = (),
     ) -> None:
-        self._fn = fn
+        self.fn = fn
         self.name = name or fn.__name__
         self.optional = optional
         self.default = default
         self.timeout = timeout
         self.after = tuple(after)
+        #: `after` entries given as handles, kept to check that they belong to the same graph.
+        self.after_handles: tuple[Any, ...] = ()
         self._introspect(fn)
 
     async def run(self, **kwargs: Any) -> Any:
-        return await self._fn(**kwargs)
+        return await self.fn(**kwargs)  # type: ignore[call-arg]
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        """Place this node into the graph being built; the arguments are its wiring.
+
+        Returns a handle to the node's future result. It is typed as the result so that
+        type checkers verify the wiring like an ordinary call.
+        """
+        from .builder import place_in_current_graph
+
+        return place_in_current_graph(self, args, kwargs)
+
+    def options(
+        self,
+        *,
+        name: str = _KEEP,
+        optional: bool = _KEEP,
+        default: Any = _KEEP,
+        timeout: float | None = _KEEP,
+        after: Sequence[Any] = _KEEP,
+    ) -> "FunctionNode[P, R]":
+        """A copy with another name or policy, for one placement in a graph.
+
+        Settings left out keep their value; ``timeout=None`` removes the timeout. A declared
+        default can be replaced but not removed. ``after`` is a list of handles (or node
+        names) and replaces the definition's list.
+        """
+        from .builder import Handle
+
+        if name is not _KEEP and not (isinstance(name, str) and name):
+            raise GraphCompileError(
+                f"node '{self.name}': options(name=...) takes a non-empty string, got {name!r}"
+            )
+        copy: FunctionNode[P, R] = FunctionNode(
+            self.fn,
+            name=self.name if name is _KEEP else name,
+            optional=self.optional if optional is _KEEP else optional,
+            default=self.default if default is _KEEP else default,
+            timeout=self.timeout if timeout is _KEEP else timeout,
+            after=self.after,
+        )
+        copy.after_handles = self.after_handles
+        if after is not _KEEP:
+            if isinstance(after, str | Handle) or not isinstance(after, Sequence):
+                raise GraphCompileError(
+                    f"node '{self.name}': options(after=...) takes a list of handles or node "
+                    f"names, got {after!r}"
+                )
+            copy.after = tuple(a._name if isinstance(a, Handle) else a for a in after)
+            copy.after_handles = tuple(a for a in after if isinstance(a, Handle))
+        return copy
 
 
-def node(
+def node[**P, R](
     name: str | None = None,
     *,
     optional: bool = False,
     default: Any = UNSET,
     timeout: float | None = None,
     after: tuple[str, ...] | list[str] = (),
-) -> Callable[[Callable[..., Coroutine[Any, Any, Any]]], FunctionNode]:
-    """Turn an async function into a graph node. Deps come from the signature."""
+) -> Callable[[Callable[P, Coroutine[Any, Any, R]]], FunctionNode[P, R]]:
+    """Turn an async function into a graph node."""
 
-    def decorator(fn: Callable[..., Coroutine[Any, Any, Any]]) -> FunctionNode:
+    def decorator(fn: Callable[P, Coroutine[Any, Any, R]]) -> FunctionNode[P, R]:
         return FunctionNode(
             fn, name=name, optional=optional, default=default, timeout=timeout, after=tuple(after)
         )
