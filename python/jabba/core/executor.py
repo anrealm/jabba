@@ -1,6 +1,7 @@
 import asyncio
 import time
 import uuid
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -103,6 +104,20 @@ async def run_graph(
         stat.freeze()
 
     failure: tuple[str, BaseException] | None = None
+
+    def provide_default(name: str) -> None:
+        nonlocal failure
+        node = graph.nodes[name]
+        # All consumers share one result within a run, including nested mutable values.
+        try:
+            value = deepcopy(node.default) if node.has_default else node.default
+        except Exception as error:
+            record(name, "failed", f"could not copy node default: {error}", "failed")
+            if failure is None:
+                failure = (name, error)
+            return
+        provide(name, value)
+
     try:
         start_ready()
         while tasks:
@@ -123,7 +138,7 @@ async def run_graph(
                     continue
                 record(name, "failed", f"{type(error).__name__}: {error}", "failed")
                 if graph.nodes[name].optional:
-                    provide(name, graph.nodes[name].default)
+                    provide_default(name)
                 elif failure is None:
                     failure = (name, error)
             if failure is not None:
@@ -139,7 +154,7 @@ async def run_graph(
                 abandon(task)
                 record(name, "timeout", f"node timeout after {node.timeout}s", "timeout")
                 if node.optional:
-                    provide(name, node.default)
+                    provide_default(name)
                 elif failure is None:
                     failure = (name, TimeoutError(f"node '{name}' timed out after {node.timeout}s"))
             if failure is not None:

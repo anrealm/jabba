@@ -123,6 +123,60 @@ async def test_optional_timeout_yields_default():
     assert result.stat.nodes["slow"].status == "timeout"
 
 
+@pytest.mark.parametrize("timeout", [None, 0.01], ids=["failure", "timeout"])
+async def test_optional_default_is_private_to_each_run(timeout):
+    template = {"items": []}
+
+    @node(optional=True, default=template, timeout=timeout)
+    async def source():
+        if timeout is not None:
+            await asyncio.Event().wait()
+        raise ValueError("unavailable")
+
+    @node()
+    async def consume(source, request):
+        source["items"].append(request)
+        return source["items"]
+
+    graph = GraphSpec("g", output="consume").add(source, consume).compile()
+    first = await graph.run("a")
+    second, third = await asyncio.gather(graph.run("b"), graph.run("c"))
+
+    assert [r.output for r in (first, second, third)] == [["a"], ["b"], ["c"]]
+    assert template == {"items": []}
+    assert first.outputs["source"]["items"] is first.output
+
+
+async def test_uncopyable_default_aborts_run_and_cancels_siblings():
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    class Uncopyable:
+        def __deepcopy__(self, memo):
+            raise TypeError("cannot copy")
+
+    @node(optional=True, default=Uncopyable())
+    async def source():
+        await started.wait()
+        raise ValueError("unavailable")
+
+    @node()
+    async def sibling():
+        started.set()
+        try:
+            await asyncio.sleep(0.1)
+        finally:
+            stopped.set()
+
+    graph = GraphSpec("g", output="source").add(source, sibling).compile()
+    with pytest.raises(NodeFailedError) as exc:
+        await graph.run(None)
+    assert exc.value.node == "source"
+    assert isinstance(exc.value.__cause__, TypeError)
+    assert exc.value.stat.nodes["sibling"].error_kind == "cancelled"
+    assert stopped.is_set()
+
+
 async def test_non_optional_timeout_fails_graph():
     @node(timeout=0.02)
     async def slow() -> dict:

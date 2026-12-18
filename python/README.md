@@ -83,7 +83,7 @@ graph = GraphSpec("main", output="main_data").add(parse, main_data).compile()
 ## Execution semantics
 
 - **Parallel by construction** — a node starts the moment its dependencies are done; no stages, no barriers.
-- **Fail-fast by default** — a failed node aborts the run. Mark a node `optional=True` (with a declared `default`) and its failure or timeout degrades gracefully: dependents receive the default, the error lands in RequestStat.
+- **Fail-fast by default** — a failed node aborts the run. Mark a node `optional=True` (with a declared `default`) and its failure or timeout degrades gracefully: dependents receive the default, the error lands in RequestStat. The executor deep-copies the default once per fallback so consumers can mutate nested values without affecting other runs. If copying fails, the run fails with `NodeFailedError`.
 - **Timeouts** — per-node `timeout` plus a whole-graph deadline.
 - **Ordering-only edges** — `options(after=[warmup_handle])` (or `after=["warmup"]` by name) for dependencies that carry no data.
 
