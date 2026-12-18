@@ -23,7 +23,7 @@ from jabba import Ctx, GraphRegistry, create_app, graph, node
 async def parse(request: dict) -> dict:
     return {"user_id": request["user_id"]}
 
-@node(optional=True, default={}, timeout=0.3)
+@node(optional=True, default_factory=dict, timeout=0.3)
 async def fetch(parsed: dict, table: str) -> dict:
     ...
 
@@ -83,7 +83,9 @@ graph = GraphSpec("main", output="main_data").add(parse, main_data).compile()
 ## Execution semantics
 
 - **Parallel by construction** — a node starts the moment its dependencies are done; no stages, no barriers.
-- **Fail-fast by default** — a failed node aborts the run. Mark a node `optional=True` (with a declared `default`) and its failure or timeout degrades gracefully: dependents receive the default, the error lands in RequestStat.
+- **Fail-fast by default** — a failed node aborts the run. For an optional node, a failure or timeout is recorded and dependents receive its fallback.
+- **Fallbacks** — `default=value` shares that exact value across runs. For fresh values use `default_factory=list` or `default_factory=lambda: {"items": []}`. Compilation warns about shared list, dict, set and bytearray defaults. Consumers must still treat inputs as immutable.
+  Supply a fast, synchronous zero-argument factory. It runs once per fallback and all consumers receive the same result within that run. A factory error fails the run with `NodeFailedError`. Choose either `default` or `default_factory`. Setting either in `options()` replaces the inherited fallback.
 - **Timeouts** — per-node `timeout` plus a whole-graph deadline.
 - **Ordering-only edges** — `options(after=[warmup_handle])` (or `after=["warmup"]` by name) for dependencies that carry no data.
 

@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import time
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -103,6 +104,26 @@ async def run_graph(
         stat.freeze()
 
     failure: tuple[str, BaseException] | None = None
+
+    def provide_default(name: str) -> None:
+        nonlocal failure
+        node = graph.nodes[name]
+        if node.default_factory is None:
+            provide(name, node.default)
+            return
+        try:
+            value = node.default_factory()
+            if inspect.isawaitable(value):
+                if inspect.iscoroutine(value):
+                    value.close()
+                raise TypeError("default_factory returned an awaitable")
+        except Exception as error:
+            record(name, "failed", f"default_factory failed: {error}", "failed")
+            if failure is None:
+                failure = (name, error)
+            return
+        provide(name, value)
+
     try:
         start_ready()
         while tasks:
@@ -123,7 +144,7 @@ async def run_graph(
                     continue
                 record(name, "failed", f"{type(error).__name__}: {error}", "failed")
                 if graph.nodes[name].optional:
-                    provide(name, graph.nodes[name].default)
+                    provide_default(name)
                 elif failure is None:
                     failure = (name, error)
             if failure is not None:
@@ -139,14 +160,14 @@ async def run_graph(
                 abandon(task)
                 record(name, "timeout", f"node timeout after {node.timeout}s", "timeout")
                 if node.optional:
-                    provide(name, node.default)
+                    provide_default(name)
                 elif failure is None:
                     failure = (name, TimeoutError(f"node '{name}' timed out after {node.timeout}s"))
             if failure is not None:
                 break
 
             # 3. Graph deadline.
-            if graph_deadline is not None and now >= graph_deadline:
+            if graph_deadline is not None and loop.time() >= graph_deadline:
                 for name in tasks.values():
                     record(name, "timeout", f"graph deadline after {timeout}s", "deadline")
                 await stop_running()

@@ -90,6 +90,7 @@ class PlacedNode(Node):
         self.name = definition.name
         self.optional = definition.optional
         self.default = definition.default
+        self.default_factory = definition.default_factory
         self.timeout = definition.timeout
         self.after = after
         self._one = one

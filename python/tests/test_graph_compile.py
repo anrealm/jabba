@@ -141,3 +141,15 @@ def test_optional_output_without_default_fails():
 def test_optional_output_with_default_compiles():
     a = make("a", optional=True, default=None)
     GraphSpec("g", output="a").add(a).compile()
+
+
+@pytest.mark.parametrize("factory", [42, lambda arg: arg])
+def test_invalid_default_factory(factory):
+    with pytest.raises(GraphCompileError, match="default_factory"):
+        GraphSpec("g").add(make("a", optional=True, default_factory=factory)).compile()
+
+
+def test_default_and_factory_conflict_even_for_none():
+    a = make("a", optional=True, default=None, default_factory=list)
+    with pytest.raises(GraphCompileError, match="mutually exclusive"):
+        GraphSpec("g").add(a).compile()

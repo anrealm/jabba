@@ -30,6 +30,7 @@ class Node:
     name: str | None = None
     optional: bool = False
     default: Any = UNSET
+    default_factory: Callable[[], Any] | None = None
     timeout: float | None = None
     after: tuple[str, ...] = ()
 
@@ -67,7 +68,7 @@ class Node:
 
     @property
     def has_default(self) -> bool:
-        return self.default is not UNSET
+        return self.default is not UNSET or self.default_factory is not None
 
     async def run(self, **kwargs: Any) -> Any:
         raise NotImplementedError
@@ -94,6 +95,7 @@ class FunctionNode[**P, R](Node):
         name: str | None = None,
         optional: bool = False,
         default: Any = UNSET,
+        default_factory: Callable[[], Any] | None = None,
         timeout: float | None = None,
         after: tuple[str, ...] = (),
     ) -> None:
@@ -101,6 +103,7 @@ class FunctionNode[**P, R](Node):
         self.name = name or fn.__name__
         self.optional = optional
         self.default = default
+        self.default_factory = default_factory
         self.timeout = timeout
         self.after = tuple(after)
         #: `after` entries given as handles, kept to check that they belong to the same graph.
@@ -126,6 +129,7 @@ class FunctionNode[**P, R](Node):
         name: str = _KEEP,
         optional: bool = _KEEP,
         default: Any = _KEEP,
+        default_factory: Callable[[], Any] = _KEEP,
         timeout: float | None = _KEEP,
         after: Sequence[Any] = _KEEP,
     ) -> "FunctionNode[P, R]":
@@ -141,11 +145,18 @@ class FunctionNode[**P, R](Node):
             raise GraphCompileError(
                 f"node '{self.name}': options(name=...) takes a non-empty string, got {name!r}"
             )
+        # A placement replaces the entire fallback policy when either option is given.
+        if default is _KEEP and default_factory is _KEEP:
+            default = self.default
+            factory = self.default_factory
+        else:
+            factory = None if default_factory is _KEEP else default_factory
         copy: FunctionNode[P, R] = FunctionNode(
             self.fn,
             name=self.name if name is _KEEP else name,
             optional=self.optional if optional is _KEEP else optional,
-            default=self.default if default is _KEEP else default,
+            default=UNSET if default is _KEEP else default,
+            default_factory=factory,
             timeout=self.timeout if timeout is _KEEP else timeout,
             after=self.after,
         )
@@ -166,6 +177,7 @@ def node[**P, R](
     *,
     optional: bool = False,
     default: Any = UNSET,
+    default_factory: Callable[[], Any] | None = None,
     timeout: float | None = None,
     after: tuple[str, ...] | list[str] = (),
 ) -> Callable[[Callable[P, Coroutine[Any, Any, R]]], FunctionNode[P, R]]:
@@ -173,7 +185,13 @@ def node[**P, R](
 
     def decorator(fn: Callable[P, Coroutine[Any, Any, R]]) -> FunctionNode[P, R]:
         return FunctionNode(
-            fn, name=name, optional=optional, default=default, timeout=timeout, after=tuple(after)
+            fn,
+            name=name,
+            optional=optional,
+            default=default,
+            default_factory=default_factory,
+            timeout=timeout,
+            after=tuple(after),
         )
 
     return decorator

@@ -39,7 +39,7 @@ async def user_features(parsed: ScoreRequest) -> dict:
     return {"activity": float(len(parsed.user_id)), "amount": parsed.amount}
 
 
-@node(optional=True, default={}, timeout=0.3)
+@node(optional=True, default_factory=dict, timeout=0.3)
 async def external_report(parsed: ScoreRequest) -> dict:
     await asyncio.sleep(0.01)  # imagine a flaky third-party source
     return {"reports": 1.0}

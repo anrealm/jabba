@@ -1,8 +1,9 @@
 import inspect
+import warnings
 from typing import TYPE_CHECKING, Any
 
 from .errors import GraphCompileError
-from .node import RESERVED_PARAMS, Node
+from .node import RESERVED_PARAMS, UNSET, Node
 
 if TYPE_CHECKING:
     from .context import GraphResult
@@ -78,6 +79,34 @@ class GraphSpec:
             )
 
     def _check_optional_defaults(self, nodes: dict[str, Node]) -> None:
+        for node in nodes.values():
+            factory = node.default_factory
+            if factory is not None:
+                if node.default is not UNSET:
+                    raise GraphCompileError(
+                        f"node '{node.name}': default and default_factory are mutually exclusive"
+                    )
+                if not callable(factory) or inspect.iscoroutinefunction(factory):
+                    raise GraphCompileError(
+                        f"node '{node.name}': default_factory must be a synchronous callable"
+                    )
+                try:
+                    signature = inspect.signature(factory)
+                except (TypeError, ValueError):
+                    continue  # Some builtins (e.g. dict) have no signature.
+                try:
+                    signature.bind()
+                except TypeError as error:
+                    raise GraphCompileError(
+                        f"node '{node.name}': default_factory must accept zero arguments"
+                    ) from error
+            elif node.optional and isinstance(node.default, (list, dict, set, bytearray)):
+                warnings.warn(
+                    f"node '{node.name}': mutable default is shared across runs. "
+                    "Use default_factory for a fresh value per run.",
+                    stacklevel=3,
+                )
+
         for n in nodes.values():
             for dep in n.deps:
                 provider = nodes[dep]

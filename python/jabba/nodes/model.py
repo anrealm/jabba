@@ -45,12 +45,14 @@ class ModelApply(Node):
         loader: ModelLoader | None = None,
         optional: bool = False,
         default: Any = UNSET,
+        default_factory: Callable[[], Any] | None = None,
         timeout: float | None = None,
     ) -> None:
         self.name = name
         self.deps = (features_from,)
         self.optional = optional
         self.default = default
+        self.default_factory = default_factory
         self.timeout = timeout
         self._features_key = features_from
         self._loader = loader

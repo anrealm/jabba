@@ -402,3 +402,19 @@ def test_handles_can_be_compared_with_each_other_and_copied():
     assert a in [a] and len({a, a}) == 1
     assert copy.copy(a)._name == "parse"
     assert "parse" in repr(a)
+
+
+async def test_placements_replace_or_inherit_fallback():
+    @node(optional=True, default_factory=list)
+    async def source():
+        raise ValueError("unavailable")
+
+    @graph("fallbacks")
+    def main():
+        source.options(name="inherited")()
+        fixed = source.options(name="fixed", default=None)
+        fixed()
+        return fixed.options(name="fresh", default_factory=dict)()
+
+    result = await main.build().run(None)
+    assert result.outputs == {"inherited": [], "fixed": None, "fresh": {}}

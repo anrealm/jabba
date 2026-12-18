@@ -25,6 +25,7 @@ import sys
 import threading
 import weakref
 from array import array
+from collections.abc import Callable
 from ctypes import (
     CFUNCTYPE,
     POINTER,
@@ -632,6 +633,7 @@ class ForeignNode(Node):
         deps: list[str] | tuple[str, ...] = (),
         optional: bool = False,
         default: Any = UNSET,
+        default_factory: Callable[[], Any] | None = None,
         timeout: float | None = None,
         after: list[str] | tuple[str, ...] = (),
     ) -> None:
@@ -663,6 +665,7 @@ class ForeignNode(Node):
         self.after = tuple(after)
         self.optional = optional
         self.default = default
+        self.default_factory = default_factory
         self.timeout = timeout
         super().__init__()
 
@@ -726,7 +729,7 @@ def foreign(
 ) -> ForeignNode:
     """A graph node for a foreign node instance. `deps` name its inputs in the node's
     order (``"request"`` passes the run's request); `policy`: optional, default,
-    timeout, after — as for ``@node``."""
+    default_factory, timeout, after — as for ``@node``."""
     return ForeignNode(target, name=name, deps=deps, **policy)
 
 
