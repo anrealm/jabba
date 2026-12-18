@@ -69,6 +69,8 @@ main_data = g.add(fetch.options(name="main_data", optional=False), parsed, table
 compiled = g.compile(output=main_data)
 ```
 
+Each `compile()` call selects its own output. Omitting `output` builds a graph without a designated result, even if a previous compilation selected one or failed.
+
 ### Wiring by parameter names
 
 The original way still works and produces the same compiled graph: with `GraphSpec`, each parameter names the node whose result it receives (`request` and `ctx` are reserved and injected). It is the way to place `Node` subclasses, the bundled nodes and foreign nodes.
@@ -84,7 +86,7 @@ graph = GraphSpec("main", output="main_data").add(parse, main_data).compile()
 
 - **Parallel by construction** — a node starts the moment its dependencies are done; no stages, no barriers.
 - **Fail-fast by default** — a failed node aborts the run. For an optional node, a failure or timeout is recorded and dependents receive its fallback.
-- **Fallbacks** — `default=value` shares that exact value across runs. For fresh values use `default_factory=list` or `default_factory=lambda: {"items": []}`. Compilation warns about shared list, dict, set and bytearray defaults. Consumers must still treat inputs as immutable.
+- **Fallbacks** — `default=value` shares that exact value across runs. For fresh values use `default_factory=list` or `default_factory=lambda: {"items": []}`. Compilation rejects mutable mappings, sequences and sets (including `dict`, `list`, `bytearray` and `set`), even inside tuples. Use `default_factory=list` instead of `default=[]`. Consumers must still treat inputs as immutable.
   Supply a fast, synchronous zero-argument factory. It runs once per fallback and all consumers receive the same result within that run. A factory error fails the run with `NodeFailedError`. Choose either `default` or `default_factory`. Setting either in `options()` replaces the inherited fallback.
 - **Timeouts** — per-node `timeout` plus a whole-graph deadline.
 - **Ordering-only edges** — `options(after=[warmup_handle])` (or `after=["warmup"]` by name) for dependencies that carry no data.

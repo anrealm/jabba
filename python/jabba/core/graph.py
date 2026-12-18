@@ -1,5 +1,5 @@
 import inspect
-import warnings
+from collections.abc import MutableMapping, MutableSequence, MutableSet
 from typing import TYPE_CHECKING, Any
 
 from .errors import GraphCompileError
@@ -27,6 +27,12 @@ def types_compatible(provided: Any, expected: Any) -> bool:
         return issubclass(provided, expected)
     except TypeError:  # TypedDict, non-runtime protocols: not checkable at run time
         return True
+
+
+def _is_mutable_default(value: Any) -> bool:
+    if isinstance(value, tuple):
+        return any(_is_mutable_default(item) for item in value)
+    return isinstance(value, (MutableMapping, MutableSequence, MutableSet))
 
 
 class GraphSpec:
@@ -100,11 +106,10 @@ class GraphSpec:
                     raise GraphCompileError(
                         f"node '{node.name}': default_factory must accept zero arguments"
                     ) from error
-            elif node.optional and isinstance(node.default, (list, dict, set, bytearray)):
-                warnings.warn(
-                    f"node '{node.name}': mutable default is shared across runs. "
-                    "Use default_factory for a fresh value per run.",
-                    stacklevel=3,
+            elif _is_mutable_default(node.default):
+                raise GraphCompileError(
+                    f"graph '{self.name}': node '{node.name}' has a mutable default. "
+                    "Use default_factory for a fresh value per run."
                 )
 
         for n in nodes.values():

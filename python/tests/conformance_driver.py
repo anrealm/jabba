@@ -4,7 +4,9 @@ import asyncio
 import ctypes
 import json
 import os
+from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,16 @@ async def _sleep(seconds: float, *, ignore_cancel: bool) -> None:
                 raise
 
 
+def _fallback(spec: dict[str, Any]) -> dict[str, Any]:
+    # The shared cases describe JSON values. Materialize containers per fallback.
+    if "default" not in spec:
+        return {}
+    value = spec["default"]
+    if isinstance(value, (list, dict)):
+        return {"default_factory": partial(deepcopy, value)}
+    return {"default": value}
+
+
 class ScriptedNode(Node):
     """A node whose behavior is described by a conformance case."""
 
@@ -63,7 +75,9 @@ class ScriptedNode(Node):
         self.deps = tuple(spec.get("deps", ()))
         self.after = tuple(spec.get("after", ()))
         self.optional = spec.get("optional", False)
-        self.default = spec.get("default", UNSET)  # a JSON null is a real default
+        fallback = _fallback(spec)
+        self.default = fallback.get("default", UNSET)  # a JSON null is a real default
+        self.default_factory = fallback.get("default_factory")
         timeout_ms = spec.get("timeout_ms")
         self.timeout = None if timeout_ms is None else timeout_ms / 1000
         self._behavior = spec.get("behavior", {})
@@ -127,8 +141,7 @@ class Testkit:
         spec = json.dumps({"name": n["name"], "deps": deps, "behavior": behavior}).encode()
         instance = ffi.Foreign(self.lib.jabba_testkit_node(session, spec, len(spec)), keep=self.lib)
         policy: dict[str, Any] = {"after": n.get("after", []), "optional": n.get("optional", False)}
-        if "default" in n:
-            policy["default"] = n["default"]
+        policy.update(_fallback(n))
         if n.get("timeout_ms") is not None:
             policy["timeout"] = n["timeout_ms"] / 1000
         return ffi.foreign(instance, name=n["name"], deps=deps, **policy)

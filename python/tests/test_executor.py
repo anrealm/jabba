@@ -92,7 +92,7 @@ async def test_fail_fast_stat_records_failed_and_skipped():
 
 
 async def test_optional_failure_yields_default():
-    @node(optional=True, default={"fallback": True})
+    @node(optional=True, default_factory=lambda: {"fallback": True})
     async def flaky() -> dict:
         raise RuntimeError("source down")
 
@@ -100,8 +100,7 @@ async def test_optional_failure_yields_default():
     async def consumer(flaky: dict) -> dict:
         return flaky
 
-    with pytest.warns(UserWarning, match="mutable default.*default_factory"):
-        graph = GraphSpec("g").add(flaky, consumer).compile()
+    graph = GraphSpec("g").add(flaky, consumer).compile()
     result = await graph.run(None)
     assert result.outputs["consumer"] == {"fallback": True}
     assert result.stat.status == "ok"

@@ -54,8 +54,16 @@ def test_optional_provider_with_dependent_requires_default():
         GraphSpec("g").add(a, b).compile()
 
 
-def test_optional_provider_with_default_is_ok():
-    a = make("a", optional=True, default=None)
+@pytest.mark.parametrize("value", [[], {}, set(), bytearray(), (1, ([],))])
+def test_mutable_defaults_fail_at_compile_time(value):
+    a = make("a", optional=True, default=value)
+    with pytest.raises(GraphCompileError, match="node 'a'.*default_factory"):
+        GraphSpec("g").add(a).compile()
+
+
+@pytest.mark.parametrize("value", [None, (), (1, "two"), frozenset(), 0])
+def test_optional_provider_with_default_is_ok(value):
+    a = make("a", optional=True, default=value)
     b = make("b", deps=("a",))
     GraphSpec("g").add(a, b).compile()
 
