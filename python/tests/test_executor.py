@@ -100,7 +100,8 @@ async def test_optional_failure_yields_default():
     async def consumer(flaky: dict) -> dict:
         return flaky
 
-    graph = GraphSpec("g").add(flaky, consumer).compile()
+    with pytest.warns(UserWarning, match="mutable default.*default_factory"):
+        graph = GraphSpec("g").add(flaky, consumer).compile()
     result = await graph.run(None)
     assert result.outputs["consumer"] == {"fallback": True}
     assert result.stat.status == "ok"
@@ -124,38 +125,54 @@ async def test_optional_timeout_yields_default():
 
 
 @pytest.mark.parametrize("timeout", [None, 0.01], ids=["failure", "timeout"])
-async def test_optional_default_is_private_to_each_run(timeout):
-    template = {"items": []}
+async def test_factory_runs_once_per_fallback(timeout):
+    calls = []
 
-    @node(optional=True, default=template, timeout=timeout)
-    async def source():
+    def fresh():
+        calls.append(None)
+        return {"items": []}
+
+    @node(optional=True, default_factory=fresh, timeout=timeout)
+    async def source(request):
+        if request == "ok":
+            return request
         if timeout is not None:
             await asyncio.Event().wait()
         raise ValueError("unavailable")
 
     @node()
-    async def consume(source, request):
-        source["items"].append(request)
-        return source["items"]
+    async def consume(source):
+        return source
 
     graph = GraphSpec("g", output="consume").add(source, consume).compile()
+    assert (await graph.run("ok")).output == "ok"
+    assert not calls
     first = await graph.run("a")
     second, third = await asyncio.gather(graph.run("b"), graph.run("c"))
+    assert len(calls) == 3
+    assert first.outputs["source"] is first.output
+    assert len({id(r.output["items"]) for r in (first, second, third)}) == 3
 
-    assert [r.output for r in (first, second, third)] == [["a"], ["b"], ["c"]]
-    assert template == {"items": []}
-    assert first.outputs["source"]["items"] is first.output
+
+async def test_default_preserves_identity():
+    missing = object()
+
+    @node(optional=True, default=missing)
+    async def source():
+        raise ValueError("unavailable")
+
+    graph = GraphSpec("g", output="source").add(source).compile()
+    assert (await graph.run(None)).output is missing
 
 
-async def test_uncopyable_default_aborts_run_and_cancels_siblings():
+async def test_factory_error_aborts_run_and_cancels_siblings():
     started = asyncio.Event()
     stopped = asyncio.Event()
 
-    class Uncopyable:
-        def __deepcopy__(self, memo):
-            raise TypeError("cannot copy")
+    def broken():
+        raise TypeError("factory error")
 
-    @node(optional=True, default=Uncopyable())
+    @node(optional=True, default_factory=broken)
     async def source():
         await started.wait()
         raise ValueError("unavailable")
@@ -164,17 +181,42 @@ async def test_uncopyable_default_aborts_run_and_cancels_siblings():
     async def sibling():
         started.set()
         try:
-            await asyncio.sleep(0.1)
+            await asyncio.Event().wait()
         finally:
             stopped.set()
 
     graph = GraphSpec("g", output="source").add(source, sibling).compile()
     with pytest.raises(NodeFailedError) as exc:
-        await graph.run(None)
+        await graph.run(None, timeout=1)
     assert exc.value.node == "source"
     assert isinstance(exc.value.__cause__, TypeError)
     assert exc.value.stat.nodes["sibling"].error_kind == "cancelled"
     assert stopped.is_set()
+
+
+async def test_deadline_rechecked_after_timeout_factory(monkeypatch):
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    calls = []
+
+    def expensive():
+        monkeypatch.setattr(loop, "time", lambda: clock() + 2)
+        return []
+
+    @node(optional=True, default_factory=expensive, timeout=0.005)
+    async def source():
+        await asyncio.Event().wait()
+
+    @node()
+    async def consume(source):
+        calls.append(source)
+
+    graph = GraphSpec("g").add(source, consume).compile()
+    with pytest.raises(GraphTimeoutError) as exc:
+        await graph.run(None, timeout=1)
+    assert exc.value.stat.nodes["source"].status == "timeout"
+    assert exc.value.stat.nodes["consume"].status == "skipped"
+    assert calls == []
 
 
 async def test_non_optional_timeout_fails_graph():

@@ -1,7 +1,7 @@
 import asyncio
+import inspect
 import time
 import uuid
-from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -108,11 +108,17 @@ async def run_graph(
     def provide_default(name: str) -> None:
         nonlocal failure
         node = graph.nodes[name]
-        # All consumers share one result within a run, including nested mutable values.
+        if node.default_factory is None:
+            provide(name, node.default)
+            return
         try:
-            value = deepcopy(node.default) if node.has_default else node.default
+            value = node.default_factory()
+            if inspect.isawaitable(value):
+                if inspect.iscoroutine(value):
+                    value.close()
+                raise TypeError("default_factory returned an awaitable")
         except Exception as error:
-            record(name, "failed", f"could not copy node default: {error}", "failed")
+            record(name, "failed", f"default_factory failed: {error}", "failed")
             if failure is None:
                 failure = (name, error)
             return
@@ -161,7 +167,7 @@ async def run_graph(
                 break
 
             # 3. Graph deadline.
-            if graph_deadline is not None and now >= graph_deadline:
+            if graph_deadline is not None and loop.time() >= graph_deadline:
                 for name in tasks.values():
                     record(name, "timeout", f"graph deadline after {timeout}s", "deadline")
                 await stop_running()
