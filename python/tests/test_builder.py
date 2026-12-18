@@ -61,6 +61,30 @@ async def test_builder_is_the_same_thing_without_the_decorator():
     assert (await compiled.run({"user": "bob"})).output == "t:bob"
 
 
+def test_compile_does_not_inherit_the_previous_output():
+    g = GraphBuilder("g")
+    parsed = g.add(parse, g.request)
+    first = g.compile(output=parsed)
+    assert g.compile().output is None
+    assert first.output == "parse"
+
+
+def test_failed_compile_does_not_leave_an_output():
+    g = GraphBuilder("g")
+    parsed = g.add(parse.options(optional=True), g.request)
+    with pytest.raises(GraphCompileError) as error:
+        g.compile(output=parsed)
+    assert error.value.kind == "optional_output_without_default"
+    assert g.compile().output is None
+
+
+def test_placement_rejects_a_mutable_default():
+    g = GraphBuilder("g")
+    g.add(parse.options(optional=True, default={}), g.request)
+    with pytest.raises(GraphCompileError, match="default_factory"):
+        g.compile()
+
+
 async def test_parameter_names_are_free_and_one_result_feeds_many_parameters():
     @node()
     async def pair(left: dict, right: dict) -> list:

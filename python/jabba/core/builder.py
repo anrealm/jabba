@@ -212,7 +212,7 @@ class GraphBuilder:
             self._check_owned(output, None)
             if output._name in RESERVED_PARAMS:
                 raise self._error(f"'{output._name}' cannot be the output; return a node")
-            self._spec.output = output._name
+        self._spec.output = None if output is None else output._name
         return self._spec.compile()
 
     def _error(self, message: str, kind: str = "invalid") -> GraphCompileError:
