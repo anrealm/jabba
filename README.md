@@ -1,18 +1,22 @@
-# 🛸 JABBA
+# Jabba
 
-**Just Another Backend-Based Application** — compiled graphs of async nodes: independent nodes run in parallel, timeouts and failures are handled by declared policy, and every run produces one schema-versioned record.
+**Just Another Backend-Based Application** runs graphs of async nodes inside your service. Compile a graph once, run independent steps concurrently, and decide which failures should stop the request.
+
+**Interactive guide** · Open [`docs/index.html`](docs/index.html) in a browser from a local checkout. No build step is required.
+
+Try the same book catalog in Python, Rust and C++. Explore timeouts, fallbacks and request records, then serve the graph with FastAPI, axum or Drogon.
 
 ![Jabba](docs/images/jabba.png)
 
-Jabba is being built as a polyglot library: one execution semantics, native implementations per language, each built by its own toolchain with no runtime dependencies beyond the language's standard library (the Python service layer aside).
+The three native implementations share one execution model and run the same conformance cases. Each builds with its own toolchain.
 
 | Directory | What |
 |---|---|
-| [`python/`](python/README.md) | Python implementation (reference) + FastAPI service layer |
-| [`rust/`](rust/README.md) | Rust implementation: `std` only, executor-agnostic |
-| [`cpp/`](cpp/README.md) | C++20 implementation: header-only, standard library only |
-| [`spec/`](spec/) | Language-neutral semantics, record schema, conformance cases |
+| [`python/`](python/README.md) | Python implementation and FastAPI service layer |
+| [`rust/`](rust/README.md) | Rust implementation, standard library only, executor-agnostic |
+| [`cpp/`](cpp/README.md) | C++20 implementation, header-only, standard library only |
+| [`spec/`](spec/) | Execution semantics, record schema and conformance cases |
 
-All three pass the same conformance cases. A graph can mix languages: see [`docs/interop.md`](docs/interop.md).
+See [language interoperability](docs/interop.md) to reuse Rust and C++ nodes across languages and [cancellation](docs/cancellation.md) for what happens when a run stops.
 
 License: MIT.
