@@ -117,8 +117,10 @@ async def run_graph(
                 if inspect.iscoroutine(value):
                     value.close()
                 raise TypeError("default_factory returned an awaitable")
-        except Exception as error:
-            record(name, "failed", f"default_factory failed: {error}", "failed")
+        except (Exception, asyncio.CancelledError) as error:
+            # The factory is synchronous, so cancellation here comes from the factory.
+            detail = str(error) or type(error).__name__
+            record(name, "failed", f"default_factory failed: {detail}", "failed")
             if failure is None:
                 failure = (name, error)
             return

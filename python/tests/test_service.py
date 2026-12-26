@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -42,6 +44,32 @@ async def test_runner_emits_record_even_on_failure():
     with pytest.raises(NodeFailedError):
         await runner.run(None, None)
     assert records[0]["status"] == "failed"
+
+
+async def test_outer_cancellation_skips_default_factory_and_record():
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+    factory_called = asyncio.Event()
+
+    @node(optional=True, default_factory=factory_called.set)
+    async def source():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    registry = GraphRegistry(default=GraphSpec("base").add(source).compile())
+    records = []
+    runner = GraphRunner(registry, record_sink=records.append)
+    task = asyncio.create_task(runner.run(None, None))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert stopped.is_set()
+    assert not factory_called.is_set()
+    assert records == []
 
 
 async def test_runner_resolves_personal_graph():
