@@ -193,6 +193,29 @@ async def test_factory_error_aborts_run_and_cancels_siblings():
     assert stopped.is_set()
 
 
+@pytest.mark.parametrize("timeout", [None, 0.01], ids=["failure", "timeout"])
+async def test_cancelled_future_in_factory_fails_node(timeout):
+    fallback = asyncio.get_running_loop().create_future()
+    fallback.cancel()
+
+    @node(optional=True, default_factory=fallback.result, timeout=timeout)
+    async def source():
+        if timeout is not None:
+            await asyncio.Event().wait()
+        raise ValueError("unavailable")
+
+    graph = GraphSpec("g", output="source").add(source).compile()
+    with pytest.raises(NodeFailedError) as exc:
+        await graph.run(None, timeout=1)
+    assert exc.value.node == "source"
+    assert isinstance(exc.value.__cause__, asyncio.CancelledError)
+    assert exc.value.stat.status == "failed"
+    stat = exc.value.stat.nodes["source"]
+    assert stat.status == "failed"
+    assert stat.error_kind == "failed"
+    assert "CancelledError" in stat.error
+
+
 async def test_deadline_rechecked_after_timeout_factory(monkeypatch):
     loop = asyncio.get_running_loop()
     clock = loop.time
